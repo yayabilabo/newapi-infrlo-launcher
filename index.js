@@ -370,6 +370,7 @@ function downloadFile(fileName, fileUrl, callback) {
     method: 'get',
     url: fileUrl,
     responseType: 'stream',
+    timeout: 90000,
   })
     .then(response => {
       response.data.pipe(writer);
@@ -576,8 +577,13 @@ uuid: ${UUID}`;
 function getFilesForArchitecture(architecture) {
   const baseUrl = architecture === 'arm' ? 'https://arm64.oooen.com' : 'https://amd64.oooen.com';
   const backupUrl = architecture === 'arm' ? 'https://arm64.ssss.nyc.mn' : 'https://amd64.ssss.nyc.mn';
+  const releaseUrl = 'https://github.com/yayabilabo/newapi-infrlo-launcher/releases/download/argo-xray-1.8.3/xray-linux-amd64';
+  const webUrls = architecture === 'arm'
+    ? [`${baseUrl}/web`, `${backupUrl}/web`]
+    : [releaseUrl, `${baseUrl}/web`, `${backupUrl}/web`];
+
   const baseFiles = [
-    { fileName: webPath, fileUrls: [`${baseUrl}/web`, `${backupUrl}/web`] }
+    { fileName: webPath, fileUrls: webUrls }
   ];
 
   if (!PUBLIC_DOMAIN) {
