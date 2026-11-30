@@ -1016,7 +1016,18 @@ const server = http.createServer(async (req, res) => {
 
 // 公网入口直接反代 xray 的 ws inbound,免掉不稳定的 quick tunnel
 server.on('upgrade', (req, socket, head) => {
-  const upstream = net.connect(Number(ARGO_PORT), '127.0.0.1', () => {
+  alwaysLog(`upgrade: ${req.url} host=${req.headers.host}`);
+
+  if (req.url.startsWith('/ws-test')) {
+    const key = req.headers['sec-websocket-key'] || '';
+    const accept = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    socket.on('error', () => {});
+    return;
+  }
+
+  const upstream = net.connect({ port: Number(ARGO_PORT), host: 'localhost', autoSelectFamily: true }, () => {
+    alwaysLog('upgrade upstream connected');
     const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
     for (let i = 0; i < req.rawHeaders.length; i += 2) {
       lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
@@ -1027,7 +1038,7 @@ server.on('upgrade', (req, socket, head) => {
     upstream.pipe(socket);
     socket.pipe(upstream);
   });
-  upstream.on('error', () => socket.destroy());
+  upstream.on('error', (error) => { alwaysLog(`upgrade upstream error: ${error.message}`); socket.destroy(); });
   socket.on('error', () => upstream.destroy());
 });
 
