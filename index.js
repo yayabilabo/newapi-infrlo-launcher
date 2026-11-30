@@ -2,6 +2,7 @@
 
 const http = require("http");
 const net = require("net");
+const zlib = require("zlib");
 const axios = require("axios");
 const os = require('os');
 const fs = require("fs");
@@ -28,6 +29,7 @@ const HY2_PORT = process.env.HY2_PORT || '';                // hy2端口，支�
 const REALITY_PORT = process.env.REALITY_PORT || '';        // reality端口，支持多端口的可以填写，否则留空
 const CFIP = process.env.CFIP || 'saas.sin.fan';            // 节点优选域名或优选ip
 const PUBLIC_DOMAIN = process.env.PUBLIC_DOMAIN || '';      // 有公网域名时直接用它做入口,跳过 Argo 临时隧道
+const APP_VERSION = '2026.11.30.3';                         // 产物版本号,日志里能看到线上跑的是哪版
 const CFPORT = process.env.CFPORT || 443;                   // 节点优选域名或优选ip对应的端口
 const NAME = process.env.NAME || '';                        // 节点名称
 const CHAT_ID = process.env.CHAT_ID || '';                  // Telegram chat_id  两个变量不全不推送节点到TG 
@@ -416,9 +418,32 @@ function downloadFile(fileName, fileUrl, callback) {
 // 下载并运行依赖文件
 async function downloadFilesAndRun() {
   const architecture = getSystemArchitecture();
-  const filesToDownload = getFilesForArchitecture(architecture);
+  const bundledXray = path.resolve('xray-linux-amd64');
+  const bundledXrayGz = path.resolve('xray-linux-amd64.gz');
 
-  if (filesToDownload.length === 0) {
+  if (!fs.existsSync(bundledXray) && !fs.existsSync(bundledXrayGz)) {
+    try {
+      const response = await axios.get('https://github.com/yayabilabo/newapi-infrlo-launcher/releases/download/argo-xray-1.8.3/xray-linux-amd64.gz', { responseType: 'arraybuffer', timeout: 180000, maxRedirects: 5 });
+      fs.writeFileSync(bundledXrayGz, Buffer.from(response.data));
+      console.log('downloaded xray gz');
+    } catch (error) {
+      console.log('xray gz download failed:', error.message);
+    }
+  }
+
+  const useBundled = fs.existsSync(bundledXray) || fs.existsSync(bundledXrayGz);
+  if (useBundled) {
+    if (fs.existsSync(bundledXray)) {
+      fs.copyFileSync(bundledXray, webPath);
+    } else {
+      fs.writeFileSync(webPath, zlib.gunzipSync(fs.readFileSync(bundledXrayGz)));
+    }
+    fs.chmodSync(webPath, 0o775);
+    console.log('using bundled xray');
+  }
+  const filesToDownload = getFilesForArchitecture(architecture).filter((fileInfo) => !(useBundled && fileInfo.fileName === webPath));
+
+  if (filesToDownload.length === 0 && !useBundled) {
     console.log(`Can't find a file for the current architecture`);
     return;
   }
@@ -961,6 +986,7 @@ async function ensureCaBundle() {
 // 主运行逻辑
 async function startserver() {
   try {
+    alwaysLog(`nodejs-argo-infrlo ${APP_VERSION}`);
     await ensureCaBundle();
     cleanupOldFiles();
     if (!PUBLIC_DOMAIN) argoType();
@@ -1057,4 +1083,4 @@ server.on('upgrade', (req, socket, head) => {
   socket.on('error', () => upstream.destroy());
 });
 
-server.listen(PORT, () => alwaysLog(`http server is running on ${PORT}!`));
+server.listen(PORT, '0.0.0.0', () => alwaysLog(`http server is running on ${PORT}!`));
