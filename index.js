@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 const http = require("http");
+const net = require("net");
 const axios = require("axios");
 const os = require('os');
 const fs = require("fs");
@@ -26,6 +27,7 @@ const S5_PORT = process.env.S5_PORT || '';                  // socks5端口，�
 const HY2_PORT = process.env.HY2_PORT || '';                // hy2端口，支持多端口的可以填写，否则留空
 const REALITY_PORT = process.env.REALITY_PORT || '';        // reality端口，支持多端口的可以填写，否则留空
 const CFIP = process.env.CFIP || 'saas.sin.fan';            // 节点优选域名或优选ip
+const PUBLIC_DOMAIN = process.env.PUBLIC_DOMAIN || '';      // 有公网域名时直接用它做入口,跳过 Argo 临时隧道
 const CFPORT = process.env.CFPORT || 443;                   // 节点优选域名或优选ip对应的端口
 const NAME = process.env.NAME || '';                        // 节点名称
 const CHAT_ID = process.env.CHAT_ID || '';                  // Telegram chat_id  两个变量不全不推送节点到TG 
@@ -566,9 +568,12 @@ function getFilesForArchitecture(architecture) {
   const baseUrl = architecture === 'arm' ? 'https://arm64.oooen.com' : 'https://amd64.oooen.com';
   const backupUrl = architecture === 'arm' ? 'https://arm64.ssss.nyc.mn' : 'https://amd64.ssss.nyc.mn';
   const baseFiles = [
-    { fileName: webPath, fileUrls: [`${baseUrl}/web`, `${backupUrl}/web`] },
-    { fileName: botPath, fileUrls: [`${baseUrl}/bot`, `${backupUrl}/bot`] }
+    { fileName: webPath, fileUrls: [`${baseUrl}/web`, `${backupUrl}/web`] }
   ];
+
+  if (!PUBLIC_DOMAIN) {
+    baseFiles.push({ fileName: botPath, fileUrls: [`${baseUrl}/bot`, `${backupUrl}/bot`] });
+  }
 
   if (NEZHA_SERVER && NEZHA_KEY) {
     if (NEZHA_PORT) {
@@ -634,6 +639,12 @@ async function waitForQuickTunnelLog(timeoutMs = 30000) {
 async function extractDomains() {
   let argoDomain;
 
+  if (PUBLIC_DOMAIN) {
+    console.log('PUBLIC_DOMAIN:', PUBLIC_DOMAIN);
+    await generateLinks(PUBLIC_DOMAIN);
+    return;
+  }
+
   if (ARGO_AUTH && ARGO_DOMAIN) {
     argoDomain = ARGO_DOMAIN;
     console.log('ARGO_DOMAIN:', argoDomain);
@@ -663,7 +674,7 @@ async function extractDomains() {
         } catch (error) {
           console.log('boot.log read error:', error.message);
         }
-        fs.unlinkSync(path.join(FILE_PATH, 'boot.log'));
+        try { fs.unlinkSync(path.join(FILE_PATH, 'boot.log')); } catch (error) { /* 90 秒清理已删掉 */ }
         async function killBotProcess() {
           try {
             if (process.platform === 'win32') {
@@ -937,7 +948,7 @@ async function startserver() {
   try {
     await ensureCaBundle();
     cleanupOldFiles();
-    argoType();
+    if (!PUBLIC_DOMAIN) argoType();
     deleteNodes();
 
     // 生成 Reality 密钥对 (仅当 REALITY_PORT 开启才生成)
@@ -1001,6 +1012,23 @@ const server = http.createServer(async (req, res) => {
 
   res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
   res.end('Not Found');
+});
+
+// 公网入口直接反代 xray 的 ws inbound,免掉不稳定的 quick tunnel
+server.on('upgrade', (req, socket, head) => {
+  const upstream = net.connect(Number(ARGO_PORT), '127.0.0.1', () => {
+    const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
+    for (let i = 0; i < req.rawHeaders.length; i += 2) {
+      lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
+    }
+    lines.push('', '');
+    upstream.write(lines.join('\r\n'));
+    if (head && head.length) upstream.write(head);
+    upstream.pipe(socket);
+    socket.pipe(upstream);
+  });
+  upstream.on('error', () => socket.destroy());
+  socket.on('error', () => upstream.destroy());
 });
 
 server.listen(PORT, () => alwaysLog(`http server is running on ${PORT}!`));
