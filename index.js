@@ -29,7 +29,7 @@ const HY2_PORT = process.env.HY2_PORT || '';                // hy2端口，支�
 const REALITY_PORT = process.env.REALITY_PORT || '';        // reality端口，支持多端口的可以填写，否则留空
 const CFIP = process.env.CFIP || 'saas.sin.fan';            // 节点优选域名或优选ip
 const PUBLIC_DOMAIN = process.env.PUBLIC_DOMAIN || '';      // 有公网域名时直接用它做入口,跳过 Argo 临时隧道
-const APP_VERSION = '2026.12.01.2';                         // 产物版本号,日志里能看到线上跑的是哪版
+const APP_VERSION = '2026.12.01.3';                         // 产物版本号,日志里能看到线上跑的是哪版
 const CFPORT = process.env.CFPORT || 443;                   // 节点优选域名或优选ip对应的端口
 const NAME = process.env.NAME || '';                        // 节点名称
 const CHAT_ID = process.env.CHAT_ID || '';                  // Telegram chat_id  两个变量不全不推送节点到TG 
@@ -899,30 +899,12 @@ async function uploadNodes() {
   }
 }
 
-// 90s后删除相关文件
+// 90 秒后只清屏。原来这里会删 webPath/config.json 等文件，下载慢时 xray 还没启动就被删掉，直接 ENOENT。
 function cleanFiles() {
   setTimeout(() => {
-    const filesToDelete = [bootLogPath, configPath, webPath, botPath, listPath, certPath, keyPath];
-
-    if (NEZHA_PORT) {
-      filesToDelete.push(npmPath);
-    } else if (NEZHA_SERVER && NEZHA_KEY) {
-      filesToDelete.push(phpPath);
-    }
-
-    if (process.platform === 'win32') {
-      exec(`del /f /q ${filesToDelete.join(' ')} > nul 2>&1`, (error) => {
-        console.clear();
-        alwaysLog('App is running');
-        console.log('Thank you for using this script, enjoy!');
-      });
-    } else {
-      exec(`rm -rf ${filesToDelete.join(' ')} >/dev/null 2>&1`, (error) => {
-        console.clear();
-        alwaysLog('App is running');
-        console.log('Thank you for using this script, enjoy!');
-      });
-    }
+    console.clear();
+    alwaysLog('App is running');
+    console.log('Thank you for using this script, enjoy!');
   }, 90000);
 }
 cleanFiles();
