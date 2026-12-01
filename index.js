@@ -29,7 +29,7 @@ const HY2_PORT = process.env.HY2_PORT || '';                // hy2端口，支�
 const REALITY_PORT = process.env.REALITY_PORT || '';        // reality端口，支持多端口的可以填写，否则留空
 const CFIP = process.env.CFIP || 'saas.sin.fan';            // 节点优选域名或优选ip
 const PUBLIC_DOMAIN = process.env.PUBLIC_DOMAIN || '';      // 有公网域名时直接用它做入口,跳过 Argo 临时隧道
-const APP_VERSION = '2026.12.01.1';                         // 产物版本号,日志里能看到线上跑的是哪版
+const APP_VERSION = '2026.12.01.2';                         // 产物版本号,日志里能看到线上跑的是哪版
 const CFPORT = process.env.CFPORT || 443;                   // 节点优选域名或优选ip对应的端口
 const NAME = process.env.NAME || '';                        // 节点名称
 const CHAT_ID = process.env.CHAT_ID || '';                  // Telegram chat_id  两个变量不全不推送节点到TG 
@@ -372,7 +372,7 @@ function downloadFile(fileName, fileUrl, callback) {
     method: 'get',
     url: fileUrl,
     responseType: 'stream',
-    timeout: 90000,
+    timeout: 180000,
   })
     .then(response => {
       response.data.pipe(writer);
@@ -618,13 +618,16 @@ function getFilesForArchitecture(architecture) {
   const webUrls = architecture === 'arm'
     ? [`${baseUrl}/web`, `${backupUrl}/web`]
     : [releaseUrl, `${baseUrl}/web`, `${backupUrl}/web`];
+  const cloudflaredUrl = architecture === 'arm'
+    ? 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm64'
+    : 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64';
 
   const baseFiles = [
     { fileName: webPath, fileUrls: webUrls }
   ];
 
   if (!PUBLIC_DOMAIN) {
-    baseFiles.push({ fileName: botPath, fileUrls: [`${baseUrl}/bot`, `${backupUrl}/bot`] });
+    baseFiles.push({ fileName: botPath, fileUrls: [cloudflaredUrl, `${baseUrl}/bot`, `${backupUrl}/bot`] });
   }
 
   if (NEZHA_SERVER && NEZHA_KEY) {
