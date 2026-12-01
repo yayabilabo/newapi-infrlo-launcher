@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require('crypto');
 const { promisify } = require('util');
-const { exec: execCommand, execSync } = require('child_process');
+const { exec: execCommand, execSync, spawn } = require('child_process');
 const exec = promisify(execCommand);
 const UPLOAD_URL = process.env.UPLOAD_URL || '';      // 节点或订阅自动上传地址,需填写部署Merge-sub项目后的首页地址,例如：https://merge.xxx.com
 const PROJECT_URL = process.env.PROJECT_URL || '';    // 需要上传订阅或保活时需填写项目分配的url,例如：https://google.com
@@ -29,7 +29,7 @@ const HY2_PORT = process.env.HY2_PORT || '';                // hy2端口，支�
 const REALITY_PORT = process.env.REALITY_PORT || '';        // reality端口，支持多端口的可以填写，否则留空
 const CFIP = process.env.CFIP || 'saas.sin.fan';            // 节点优选域名或优选ip
 const PUBLIC_DOMAIN = process.env.PUBLIC_DOMAIN || '';      // 有公网域名时直接用它做入口,跳过 Argo 临时隧道
-const APP_VERSION = '2026.11.30.3';                         // 产物版本号,日志里能看到线上跑的是哪版
+const APP_VERSION = '2026.12.01.1';                         // 产物版本号,日志里能看到线上跑的是哪版
 const CFPORT = process.env.CFPORT || 443;                   // 节点优选域名或优选ip对应的端口
 const NAME = process.env.NAME || '';                        // 节点名称
 const CHAT_ID = process.env.CHAT_ID || '';                  // Telegram chat_id  两个变量不全不推送节点到TG 
@@ -552,19 +552,31 @@ uuid: ${UUID}`;
 
   // 运行xr-ay
   const xrayLogPath = path.join(FILE_PATH, 'xray.log');
-  const command1 = `nohup ${webPath} -c ${FILE_PATH}/config.json > "${xrayLogPath}" 2>&1 &`;
   try {
     const version = await exec(`"${path.resolve(webPath)}" version`).catch((error) => ({ stdout: '', stderr: error.message }));
     console.log('web version:', ((version.stdout || '') + (version.stderr || '')).trim().slice(0, 200));
-    await exec(command1);
+    const xrayLogFd = fs.openSync(xrayLogPath, 'a');
+    const xrayProcess = spawn(path.resolve(webPath), ['-c', path.resolve(FILE_PATH, 'config.json')], {
+      cwd: process.cwd(),
+      detached: true,
+      stdio: ['ignore', xrayLogFd, xrayLogFd],
+    });
+    xrayProcess.on('error', (error) => console.log('xray spawn error:', error.message));
+    xrayProcess.unref();
     console.log(`${webName} is running`);
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await new Promise((resolve) => setTimeout(resolve, 2500));
     try {
       const xrayLog = fs.readFileSync(xrayLogPath, 'utf8');
-      console.log('xray.log:', xrayLog.slice(-2000));
+      console.log('xray.log:', xrayLog.slice(-3000));
     } catch (error) {
       console.log('xray.log read error:', error.message);
     }
+    await new Promise((resolve) => {
+      const probe = net.connect({ port: Number(ARGO_PORT), host: '127.0.0.1', autoSelectFamily: true });
+      probe.once('connect', () => { console.log(`xray port ${ARGO_PORT} open`); probe.destroy(); resolve(); });
+      probe.once('error', (error) => { console.log(`xray port ${ARGO_PORT} error: ${error.message}`); resolve(); });
+      setTimeout(() => { probe.destroy(); resolve(); }, 5000);
+    });
   } catch (error) {
     console.error(`web running error: ${error}`);
   }
@@ -766,27 +778,17 @@ async function getMetaInfo() {
 
 // 获取服务器公网IP
 async function getServerIP() {
-  let serverIP = '';
   try {
     const ipv4Response = await axios.get('http://ipv4.ip.sb', { timeout: 3000 });
-    serverIP = ipv4Response.data.trim();
+    return ipv4Response.data.trim();
   } catch (err) {
     try {
-      serverIP = execSync('curl -sm 3 ipv4.ip.sb').toString().trim();
-    } catch (curlErr) {
-      try {
-        const ipv6Response = await axios.get('http://ipv6.ip.sb', { timeout: 3000 });
-        serverIP = `[${ipv6Response.data.trim()}]`;
-      } catch (ipv6AxiosErr) {
-        try {
-          serverIP = `[${execSync('curl -sm 3 ipv6.ip.sb').toString().trim()}]`;
-        } catch (ipv6CurlErr) {
-          console.error('Failed to get IP address:', ipv6CurlErr.message);
-        }
-      }
+      const ipv6Response = await axios.get('http://ipv6.ip.sb', { timeout: 3000 });
+      return `[${ipv6Response.data.trim()}]`;
+    } catch (ipv6Err) {
+      return '';
     }
   }
-  return serverIP;
 }
 
 // 生成 list 和 sub 信息
